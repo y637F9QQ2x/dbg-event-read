@@ -138,7 +138,7 @@ Note: `THREAD_ALL_ACCESS` is a broad mask. It is the default return from `NtCrea
 
 ## Compatibility
 
-- **OS**: Windows 10 1809+ and Windows 11. The debug subsystem APIs (`NtCreateDebugObject`, `NtWaitForDebugEvent`, `NtDebugContinue`) are stable across these builds.
+- **OS**: Windows 10 1809+ and Windows 11. Tested on Windows 11 Build 29728. The debug subsystem APIs (`NtCreateDebugObject`, `NtWaitForDebugEvent`, `NtDebugContinue`) are stable across these builds.
 - **Architecture**: x64 only. The BOF prints `x64 only` and exits cleanly on x86.
 - **Loaders**: Tested on TrustedSec COFFLoader64 and cli4bofs. Both produce exit code 0 with no arguments (null-args guard).
 - **Stripped size**: 8371 bytes.
@@ -154,7 +154,6 @@ make clean      # Remove build artifacts
 ```
 
 The Makefile applies `objcopy --strip-unneeded` automatically.
-
 
 ## Disclaimer
 
