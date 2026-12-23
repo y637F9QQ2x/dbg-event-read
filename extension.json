@@ -6,7 +6,7 @@
   "original_author": "Kazuma Matsumoto",
   "repo_url": "https://github.com/y637F9QQ2x/dbg-event-read",
   "help": "Debug event-based cross-process memory read without NtReadVirtualMemory",
-  "long_help": "Read arbitrary memory from a target process by encoding data in CPU register fields delivered through the kernel debug port. Produces zero READVM_REMOTE ETW-TI events for the entire data transfer.\n\nUsage: dbg-event-read <pid> <addr_lo> <addr_hi> <byte_count>\n\nArguments:\n  pid        - Target process ID\n  addr_lo    - Source address, low 32 bits\n  addr_hi    - Source address, high 32 bits\n  byte_count - Number of bytes to read (maximum 16 MB)\n\nThe 64-bit source address is split into two 32-bit integers for loader compatibility.\n\nExample: dbg-event-read 1234 0xDEAD0000 0x00007FF6 4096",
+  "long_help": "Read arbitrary memory from a target process through the CPU register state saved at each breakpoint and read with NtGetContextThread. Produces zero READVM_REMOTE ETW-TI events for the entire data transfer.\n\nUsage: dbg-event-read <pid> <addr_lo> <addr_hi> <byte_count>\n\nArguments:\n  pid        - Target process ID\n  addr_lo    - Source address, low 32 bits\n  addr_hi    - Source address, high 32 bits\n  byte_count - Number of bytes to read (maximum 16 MB)\n\nThe 64-bit source address is split into two 32-bit integers for loader compatibility.\n\nExample: dbg-event-read 1234 0xDEAD0000 0x00007FF6 4096",
   "entrypoint": "go",
   "depends_on": "coff-loader",
   "init": "",

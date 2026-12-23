@@ -1,18 +1,18 @@
 # dbg-event-read
 
-Debug exception CONTEXT delivery as a data transfer channel. Reads arbitrary memory from a target process by encoding data in CPU register fields delivered through the kernel debug port, producing zero `READVM_REMOTE` ETW-TI events for the entire data transfer.
+Reads arbitrary memory from a target process through the CPU register state saved at each breakpoint. A reader loop inside the target loads memory into registers and executes `INT3`; the kernel saves the registers on its stack and the debugger reads them with `NtGetContextThread`, producing zero `READVM_REMOTE` ETW-TI events for the entire data transfer.
 
 ## Primitive Chain
 
 This BOF chains two undocumented kernel behaviors in the Windows debug subsystem:
 
-1. **KTRAP_FRAME register capture via DbgkForwardException.**
-   When a thread hits an `INT3` breakpoint, the kernel saves the full register state into a `KTRAP_FRAME`. `DbgkForwardException` builds a `DBGKM_APIMSG` containing the CONTEXT (all 14 general-purpose registers + XMM0-XMM15) from the trap frame and delivers it through the debug port. This path does NOT go through `MmCopyVirtualMemory` or any ETW-TI instrumented function, so no `READVM_REMOTE` event fires.
+1. **Register state saved at the breakpoint, read with `NtGetContextThread`.**
+   When a thread hits an `INT3` breakpoint, the kernel saves the register state on the kernel stack: the volatile registers in a `KTRAP_FRAME` and the non-volatile registers in a `KEXCEPTION_FRAME`. `DbgkForwardException` builds a `DBGKM_APIMSG` that carries only the exception record and delivers it through the debug port; the message holds no register values. The register values remain in the saved kernel state, and the debugger reads them with `NtGetContextThread`, which assembles all 14 general-purpose registers and XMM0-XMM15 into a `CONTEXT`. This path does NOT go through `MmCopyVirtualMemory` or `NtReadVirtualMemory`, so no `READVM_REMOTE` event fires.
 
 2. **Silent resume via NtDebugContinue.**
    When `NtDebugContinue` is called with `DBG_CONTINUE` after `EXCEPTION_BREAKPOINT`, the kernel resumes the excepting thread at the instruction following `INT3` without issuing any `NtSetContextThread` call. No `EtwTiLogSetContextThread` event fires.
 
-**Combined operation:** A small position-independent reader loop is placed into the target process via a shared section (local RW view for writing, remote RX view for execution - strict W^X). Each loop iteration loads 368 bytes from the target address into registers (14 GPRs x 8 bytes = 112 bytes, plus 16 XMM registers x 16 bytes = 256 bytes), then executes `INT3`. The debugger (this BOF) receives the CONTEXT via `NtWaitForDebugEvent`, extracts 368 bytes from the register fields, calls `NtDebugContinue` to resume, and repeats until all requested data has been retrieved.
+**Combined operation:** A small position-independent reader loop is placed into the target process via a shared section (local RW view for writing, remote RX view for execution - strict W^X). Each loop iteration loads 368 bytes from the target address into registers (14 GPRs x 8 bytes = 112 bytes, plus 16 XMM registers x 16 bytes = 256 bytes), then executes `INT3`. The debugger (this BOF) receives the breakpoint event via `NtWaitForDebugEvent`, reads the saved registers with `NtGetContextThread`, extracts 368 bytes from the register fields, calls `NtDebugContinue` to resume, and repeats until all requested data has been retrieved.
 
 The entire data flow from source address to operator output generates zero `READVM_REMOTE` or `WRITEVM_REMOTE` ETW-TI events.
 
@@ -73,13 +73,13 @@ Running with no arguments on either loader exits cleanly with error code 0 and p
 
 | Event | Triggered | Triggering operation | Notes |
 |-------|-----------|---------------------|-------|
-| `READVM_REMOTE` | **No** | N/A | The data transfer uses the debug CONTEXT delivery path through `DbgkForwardException`, which reads from `KTRAP_FRAME`, not `MmCopyVirtualMemory`. |
+| `READVM_REMOTE` | **No** | N/A | The data transfer reads the register state the kernel saved on its stack at the breakpoint, through `NtGetContextThread`. It makes no `NtReadVirtualMemory` call and never reaches `MmCopyVirtualMemory`, so the `READVM_REMOTE` logger is not reached. |
 | `WRITEVM_REMOTE` | **No** | N/A | Shellcode is written to a local shared section view (RW), not to remote process memory. |
 | `PROTECTEXECVM` | **No** | N/A | No `NtProtectVirtualMemory` calls. The shared section is mapped directly as RX in the remote process. |
 | `SetContextThread` | **No** | N/A | `NtDebugContinue(DBG_CONTINUE)` resumes the thread without calling `NtSetContextThread`. |
-| `QueueApcThread` | **No** | N/A | No APC usage. |
+| `QueueApcThread` | **No** | N/A | The BOF makes no `NtQueueApcThread` call. `NtGetContextThread` runs a kernel-internal APC in the reader thread, which is not this event. |
 | `MapViewRemote` | **Yes** | `NtMapViewOfSection` into target process | Fires when the shared section is mapped as RX into the remote process. Lower monitoring priority than the five events above, but still recorded. |
-| Thread creation | **Yes** | `NtCreateThreadEx` in target process | Remote thread creation is a kernel-level event. `EtwTiLogCreateNewProcess`-class notifications fire for the new thread. |
+| Thread creation | **No** | `NtCreateThreadEx` in target process | ETW-TI has no thread-creation event. The reader thread is observed through `PsSetCreateThreadNotifyRoutine` callbacks and Sysmon Event ID 8, not through ETW-TI. |
 
 ### Minifilter IRPs generated
 
@@ -138,7 +138,7 @@ Note: `THREAD_ALL_ACCESS` is a broad mask. It is the default return from `NtCrea
 
 ## Compatibility
 
-- **OS**: Windows 10 1809+ and Windows 11. Tested on Windows 11 Build 29728. The debug subsystem APIs (`NtCreateDebugObject`, `NtWaitForDebugEvent`, `NtDebugContinue`) are stable across these builds.
+- **OS**: Windows 10 1809+ and Windows 11. Tested on Windows 11 Build 29716. The debug subsystem APIs (`NtCreateDebugObject`, `NtWaitForDebugEvent`, `NtDebugContinue`) are stable across these builds.
 - **Architecture**: x64 only. The BOF prints `x64 only` and exits cleanly on x86.
 - **Loaders**: Tested on TrustedSec COFFLoader64 and cli4bofs. Both produce exit code 0 with no arguments (null-args guard).
 - **Stripped size**: 8371 bytes.
