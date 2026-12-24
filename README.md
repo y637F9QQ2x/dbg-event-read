@@ -1,20 +1,18 @@
 # dbg-event-read
 
-Reads arbitrary memory from a target process through the CPU register state saved at each breakpoint. A reader loop inside the target loads memory into registers and executes `INT3`; the kernel saves the registers on its stack and the debugger reads them with `NtGetContextThread`, producing zero `READVM_REMOTE` ETW-TI events for the entire data transfer.
+Reads arbitrary memory from a target process through the CPU register state saved at each breakpoint. A reader loop inside the target loads memory into registers and executes `INT3`; the kernel saves the registers on its stack and the debugger reads them with `NtGetContextThread`, producing zero `READVM_REMOTE` or `WRITEVM_REMOTE` ETW-TI events for the entire data transfer.
 
 ## Primitive Chain
 
 This BOF chains two undocumented kernel behaviors in the Windows debug subsystem:
 
-1. **Register state saved at the breakpoint, read with `NtGetContextThread`.**
+1. Register state saved at the breakpoint, read with `NtGetContextThread`.
    When a thread hits an `INT3` breakpoint, the kernel saves the register state on the kernel stack: the volatile registers in a `KTRAP_FRAME` and the non-volatile registers in a `KEXCEPTION_FRAME`. `DbgkForwardException` builds a `DBGKM_APIMSG` that carries only the exception record and delivers it through the debug port; the message holds no register values. The register values remain in the saved kernel state, and the debugger reads them with `NtGetContextThread`, which assembles all 14 general-purpose registers and XMM0-XMM15 into a `CONTEXT`. This path does NOT go through `MmCopyVirtualMemory` or `NtReadVirtualMemory`, so no `READVM_REMOTE` event fires.
 
-2. **Silent resume via NtDebugContinue.**
+2. Silent resume via `NtDebugContinue`.
    When `NtDebugContinue` is called with `DBG_CONTINUE` after `EXCEPTION_BREAKPOINT`, the kernel resumes the excepting thread at the instruction following `INT3` without issuing any `NtSetContextThread` call. No `EtwTiLogSetContextThread` event fires.
 
-**Combined operation:** A small position-independent reader loop is placed into the target process via a shared section (local RW view for writing, remote RX view for execution - strict W^X). Each loop iteration loads 368 bytes from the target address into registers (14 GPRs x 8 bytes = 112 bytes, plus 16 XMM registers x 16 bytes = 256 bytes), then executes `INT3`. The debugger (this BOF) receives the breakpoint event via `NtWaitForDebugEvent`, reads the saved registers with `NtGetContextThread`, extracts 368 bytes from the register fields, calls `NtDebugContinue` to resume, and repeats until all requested data has been retrieved.
-
-The entire data flow from source address to operator output generates zero `READVM_REMOTE` or `WRITEVM_REMOTE` ETW-TI events.
+A small position-independent reader loop is placed into the target process via a shared section (local RW view for writing, remote RX view for execution, strict W^X). Each loop iteration loads 368 bytes from the target address into registers (14 GPRs x 8 bytes = 112 bytes, plus 16 XMM registers x 16 bytes = 256 bytes), then executes `INT3`. The debugger (this BOF) receives the breakpoint event via `NtWaitForDebugEvent`, reads the saved registers with `NtGetContextThread`, extracts 368 bytes from the register fields, calls `NtDebugContinue` to resume, and repeats until all requested data has been retrieved.
 
 ## Usage
 
@@ -56,15 +54,15 @@ cli4bofs exec dbg_event_read.x64.o <pid> <addr_lo> <addr_hi> <byte_count>
 
 ### No-argument guard
 
-Running with no arguments on either loader exits cleanly with error code 0 and prints `no args`. No crash, no access violation.
+Running with no arguments on either loader exits cleanly with error code 0 and prints `no args`.
 
 ## OPSEC Profile
 
 ### Syscall discipline
 
-- All NT API calls dispatched via **indirect syscalls** (Hell's Hall SSN resolution + `syscall;ret` gadget within ntdll).
-- **Return address spoofing** via naked x64 trampoline (`spoof.h`). The spoofed return address points to a legitimate `ret` gadget within ntdll.
-- Module and export resolution via PEB walk + DJB2 hash. **Zero plaintext API name or DLL name strings** in the COFF object.
+- All NT API calls dispatched via indirect syscalls (Hell's Hall SSN resolution + `syscall;ret` gadget within ntdll).
+- Return address spoofing via naked x64 trampoline (`spoof.h`). The spoofed return address points to a legitimate `ret` gadget within ntdll.
+- Module and export resolution via PEB walk + DJB2 hash. No plaintext API name or DLL name strings in the COFF object.
 - No DFR symbols (`NTDLL$...`, `KERNEL32$...`, `KERNELBASE$...`) in the COFF symbol/relocation tables.
 - COFF stripped with `objcopy --strip-unneeded`.
 - External symbols limited to: `BeaconPrintf`, `BeaconOutput`, `BeaconDataParse`, `BeaconDataInt`.
@@ -112,7 +110,7 @@ Note: `THREAD_ALL_ACCESS` is a broad mask. It is the default return from `NtCrea
 |-------|--------|
 | User-mode ntdll hooks | Avoided via indirect syscalls (Hell's Hall + `syscall;ret` gadget within ntdll). |
 | Return address validation | Spoofed via `spoof.h` trampoline. Return address on the stack points within ntdll. |
-| Kernel ETW-TI | Not suppressed. By design, this BOF minimizes the number and type of kernel events rather than attempting suppression. The key property is the absence of `READVM_REMOTE` during data transfer. |
+| Kernel ETW-TI | Not suppressed. By design, this BOF minimizes the number and type of kernel events rather than attempting suppression. No `READVM_REMOTE` event fires during data transfer (see the ETW-TI table above). |
 | Kernel ETW call stack collection | Not affected by user-mode spoofing. Kernel-side stack capture (Elastic Security Labs) sees the true caller. |
 
 ### Sigma rule / detection logic mappings
