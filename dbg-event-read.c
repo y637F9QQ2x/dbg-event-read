@@ -1004,7 +1004,7 @@ cleanup:
 
 void go(char *args, int len)
 {
-    /* Null-args guard (CLAUDE.md mandate).
+    /* Null-args guard.
      * Minimum: 4 (PID) + 8 (addr) + 4 (count) = 16 bytes. */
     if (!args || len < 16) {
         BeaconPrintf(CALLBACK_ERROR, "no args");
